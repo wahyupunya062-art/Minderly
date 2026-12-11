@@ -3,61 +3,182 @@
 namespace App\Http\Controllers;
 
 use App\Models\Tugas;
+use App\Models\Team;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Carbon\Carbon;
 
 class DashboardController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         $hariIni = today();
         $batasNotifikasi = $hariIni->copy()->addDays(3);
 
-        // ID pengguna yang sedang login.
         $idPengguna = auth()->user()->id_pengguna;
 
-        // Query dasar: hanya tugas milik pengguna ini.
-        $tugasSaya = fn () => Tugas::where(
-            'id_pengguna',
-            $idPengguna
+        // ==========================================
+        // FILTER PERIODE
+        // ==========================================
+
+        $periode = $request->input(
+            'periode',
+            now()->format('Y-m')
         );
+
+        $tanggalAwal = null;
+        $tanggalAkhir = null;
+
+        if ($periode === 'semua') {
+
+            // Semua periode.
+
+        } elseif (preg_match('/^\d{4}-\d{2}$/', $periode)) {
+
+            $tahun = (int) substr($periode, 0, 4);
+            $bulan = (int) substr($periode, 5, 2);
+
+            abort_unless(
+                $bulan >= 1 && $bulan <= 12,
+                400,
+                'Periode tidak valid.'
+            );
+
+            $tanggalAwal = Carbon::create(
+                $tahun,
+                $bulan,
+                1
+            )->startOfMonth();
+
+            $tanggalAkhir = $tanggalAwal->copy()->endOfMonth();
+
+        } elseif (preg_match('/^tahun-(\d{4})$/', $periode, $match)) {
+
+            $tahun = (int) $match[1];
+
+            abort_unless(
+                $tahun >= 2000 && $tahun <= now()->year,
+                400,
+                'Tahun tidak valid.'
+            );
+
+            $tanggalAwal = Carbon::create($tahun, 1, 1)
+                ->startOfDay();
+
+            $tanggalAkhir = Carbon::create($tahun, 12, 31)
+                ->endOfDay();
+
+        } else {
+
+            abort(400, 'Pilihan periode tidak valid.');
+        }
+
+        // ==========================================
+        // TOTAL PROYEK YANG DIIKUTI PENGGUNA
+        // ==========================================
+
+        $teamIds = Team::query()
+            ->where('owner_id', $idPengguna)
+            ->orWhereHas('members', function ($query) use ($idPengguna) {
+                $query->where('user_id', $idPengguna);
+            })
+            ->select('id');
+
+        $totalProyek = DB::table('project_teams')
+            ->whereIn('team_id', $teamIds)
+            ->distinct()
+            ->count('id_proyek');
+
+        // ==========================================
+        // QUERY DASAR TUGAS PRIBADI
+        // ==========================================
+
+        $tugasSaya = function () use ($idPengguna) {
+
+            return Tugas::query()
+                ->where('tugas.id_pengguna', $idPengguna)
+
+                // Keluarkan tugas proyek.
+                ->whereNotExists(function ($query) {
+
+                    $query->selectRaw('1')
+                        ->from('team_tugas')
+                        ->whereColumn(
+                            'team_tugas.id_tugas',
+                            'tugas.id_tugas'
+                        );
+
+                });
+        };
+
+        // ==========================================
+        // QUERY TUGAS BERDASARKAN PERIODE
+        // ==========================================
+
+        $tugasPeriode = function () use (
+            $tugasSaya,
+            $tanggalAwal,
+            $tanggalAkhir
+        ) {
+
+            $query = $tugasSaya();
+
+            if ($tanggalAwal && $tanggalAkhir) {
+
+                $query->whereBetween(
+                    'tugas.dibuat_pada',
+                    [
+                        $tanggalAwal,
+                        $tanggalAkhir
+                    ]
+                );
+            }
+
+            return $query;
+        };
 
         // ==========================================
         // STATISTIK UTAMA
+        // HANYA BERDASARKAN PERIODE
         // ==========================================
 
-        $totalTugas = $tugasSaya()->count();
+        $totalTugas = $tugasPeriode()->count();
 
-        $belumMulai = $tugasSaya()
+        $belumMulai = $tugasPeriode()
             ->where('status', 'Belum Mulai')
             ->count();
 
-        $dalamProses = $tugasSaya()
+        $dalamProses = $tugasPeriode()
             ->where('status', 'Sedang Dikerjakan')
             ->count();
 
-        $selesai = $tugasSaya()
+        $selesai = $tugasPeriode()
             ->where('status', 'Selesai')
             ->count();
 
-        $tugasAktifCount = $tugasSaya()
+        $tugasAktifCount = $tugasPeriode()
             ->whereIn('status', [
                 'Belum Mulai',
                 'Sedang Dikerjakan',
             ])
             ->count();
 
-        $lewatTenggat = $tugasSaya()
+        $lewatTenggat = $tugasPeriode()
             ->where('status', '!=', 'Selesai')
             ->whereNotNull('deadline')
             ->whereDate('deadline', '<', $hariIni)
             ->count();
 
-        $prioritasTinggi = $tugasSaya()
+        $prioritasTinggi = $tugasPeriode()
             ->where('status', '!=', 'Selesai')
             ->where(function ($query) use ($hariIni) {
+
                 $query->where('skor_prioritas', '>=', 80)
                     ->orWhere(function ($sub) use ($hariIni) {
+
                         $sub->whereNotNull('deadline')
                             ->whereDate('deadline', '<', $hariIni);
+
                     });
             })
             ->count();
@@ -66,27 +187,27 @@ class DashboardController extends Controller
         // DISTRIBUSI PRIORITAS
         // ==========================================
 
-        $jumlahPrioritasTinggi = $tugasSaya()
+        $jumlahPrioritasTinggi = $tugasPeriode()
             ->whereNotNull('skor_prioritas')
             ->where('skor_prioritas', '>=', 80)
             ->count();
 
-        $jumlahPrioritasSedang = $tugasSaya()
+        $jumlahPrioritasSedang = $tugasPeriode()
             ->where('skor_prioritas', '>=', 50)
             ->where('skor_prioritas', '<', 80)
             ->count();
 
-        $jumlahPrioritasRendah = $tugasSaya()
+        $jumlahPrioritasRendah = $tugasPeriode()
             ->whereNotNull('skor_prioritas')
             ->where('skor_prioritas', '<', 50)
             ->count();
 
-        $jumlahPrioritasBelumDihitung = $tugasSaya()
+        $jumlahPrioritasBelumDihitung = $tugasPeriode()
             ->whereNull('skor_prioritas')
             ->count();
 
         // ==========================================
-        // DATA DIAGRAM
+        // DIAGRAM STATUS
         // ==========================================
 
         $diagramStatus = [
@@ -101,6 +222,10 @@ class DashboardController extends Controller
                 $selesai,
             ],
         ];
+
+        // ==========================================
+        // DIAGRAM PRIORITAS
+        // ==========================================
 
         $diagramPrioritas = [
             'labels' => [
@@ -118,7 +243,8 @@ class DashboardController extends Controller
         ];
 
         // ==========================================
-        // PENGINGAT DEADLINE 7 HARI KE DEPAN
+        // PENGINGAT DEADLINE
+        // SELURUH TUGAS PRIBADI
         // ==========================================
 
         $reminders = $tugasSaya()
@@ -128,7 +254,11 @@ class DashboardController extends Controller
             ])
             ->whereNotNull('deadline')
             ->whereDate('deadline', '>=', $hariIni)
-            ->whereDate('deadline', '<=', $hariIni->copy()->addDays(7))
+            ->whereDate(
+                'deadline',
+                '<=',
+                $hariIni->copy()->addDays(7)
+            )
             ->orderBy('deadline')
             ->orderByDesc('skor_prioritas')
             ->limit(5)
@@ -136,6 +266,7 @@ class DashboardController extends Controller
 
         // ==========================================
         // NOTIFIKASI
+        // SELURUH TUGAS PRIBADI
         // ==========================================
 
         $notifikasiQuery = $tugasSaya()
@@ -147,13 +278,22 @@ class DashboardController extends Controller
                 $hariIni,
                 $batasNotifikasi
             ) {
+
                 $query->where(function ($deadlineQuery) use (
                     $hariIni,
                     $batasNotifikasi
                 ) {
-                    $deadlineQuery->whereNotNull('deadline')
-                        ->whereDate('deadline', '<=', $batasNotifikasi);
+
+                    $deadlineQuery
+                        ->whereNotNull('deadline')
+                        ->whereDate(
+                            'deadline',
+                            '<=',
+                            $batasNotifikasi
+                        );
+
                 })->orWhere('skor_prioritas', '>=', 80);
+
             });
 
         $jumlahNotifikasi = (clone $notifikasiQuery)->count();
@@ -179,6 +319,7 @@ class DashboardController extends Controller
 
         // ==========================================
         // DAFTAR TUGAS AKTIF
+        // SELURUH TUGAS PRIBADI
         // ==========================================
 
         $tugasAktif = $tugasSaya()
@@ -199,8 +340,13 @@ class DashboardController extends Controller
             ->limit(8)
             ->get();
 
+        // ==========================================
+        // KIRIM DATA KE DASHBOARD
+        // ==========================================
+
         return view('dashboard', compact(
             'totalTugas',
+            'totalProyek',
             'belumMulai',
             'dalamProses',
             'selesai',
@@ -212,7 +358,8 @@ class DashboardController extends Controller
             'reminders',
             'notifikasi',
             'jumlahNotifikasi',
-            'tugasAktif'
+            'tugasAktif',
+            'periode'
         ));
     }
 }

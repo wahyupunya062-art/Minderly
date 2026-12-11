@@ -10,58 +10,77 @@ use Carbon\Carbon;
 
 class TugasController extends Controller
 {
+    /**
+     * Query dasar untuk tugas pribadi.
+     * Tugas yang sudah terhubung dengan team_tugas
+     * tidak akan ditampilkan di manajemen tugas pribadi.
+     */
+    private function tugasPribadi()
+    {
+        $idPengguna = auth()->user()->id_pengguna;
+
+        return Tugas::where('tugas.id_pengguna', $idPengguna)
+            ->whereNotExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('team_tugas')
+                    ->whereColumn(
+                        'team_tugas.id_tugas',
+                        'tugas.id_tugas'
+                    );
+            });
+    }
+
+    /**
+     * Menampilkan daftar tugas pribadi.
+     */
     public function index(Request $request)
     {
-        // Statistik seluruh tugas, tidak terpengaruh pencarian atau filter.
-        $totalTugas = Tugas::where(
-            'id_pengguna',
-            auth()->user()->id_pengguna
-        )->count();
+        // ==========================================
+        // STATISTIK TUGAS PRIBADI
+        // ==========================================
 
-       $tugasAktif = Tugas::where(
-            'id_pengguna',
-            auth()->user()->id_pengguna
-        )->whereIn('status', [
-            'Belum Mulai',
-            'Sedang Dikerjakan',
-        ])->count();
+        $totalTugas = $this->tugasPribadi()->count();
 
-      $tugasSelesai = Tugas::where(
-            'id_pengguna',
-            auth()->user()->id_pengguna
-        )->where('status', 'Selesai')->count();
+        $tugasAktif = $this->tugasPribadi()
+            ->whereIn('status', [
+                'Belum Mulai',
+                'Sedang Dikerjakan',
+            ])
+            ->count();
 
-        // Prioritas tinggi: skor >= 80 atau deadline terlewat,
-        // selama tugas belum selesai.
-                    $prioritasTinggi = Tugas::where(
-                'id_pengguna',
-                auth()->user()->id_pengguna
-            )
-                ->where('status', '!=', 'Selesai')
-                ->where(function ($q) {
-                    $q->where('skor_prioritas', '>=', 80)
-                        ->orWhere(function ($sub) {
-                            $sub->whereNotNull('deadline')
-                                ->whereDate('deadline', '<', today());
-                        });
-                })
-    ->count();
+        $tugasSelesai = $this->tugasPribadi()
+            ->where('status', 'Selesai')
+            ->count();
 
-        // Query daftar tugas.
-        $query = Tugas::where(
-            'id_pengguna',
-            auth()->user()->id_pengguna
-        );
+        $prioritasTinggi = $this->tugasPribadi()
+            ->where('status', '!=', 'Selesai')
+            ->where(function ($q) {
+                $q->where('skor_prioritas', '>=', 80)
+                    ->orWhere(function ($sub) {
+                        $sub->whereNotNull('deadline')
+                            ->whereDate('deadline', '<', today());
+                    });
+            })
+            ->count();
 
-        
-      
+        // ==========================================
+        // QUERY DAFTAR TUGAS PRIBADI
+        // ==========================================
+
+        $query = $this->tugasPribadi();
+
+        // ==========================================
         // PENCARIAN TUGAS
+        // ==========================================
+
         $search = trim($request->input('search', ''));
 
         if ($search !== '') {
-            $kata = strtolower($search);
+
+            $kata = mb_strtolower($search);
 
             $query->where(function ($q) use ($search, $kata) {
+
                 $q->where('judul', 'like', '%' . $search . '%')
                     ->orWhere('deskripsi', 'like', '%' . $search . '%')
                     ->orWhere('status', 'like', '%' . $search . '%')
@@ -69,25 +88,33 @@ class TugasController extends Controller
                     ->orWhereIn('id_kategori', function ($sub) use ($search) {
                         $sub->select('id_kategori')
                             ->from('kategori')
-                            ->where('nama_kategori', 'like', '%' . $search . '%');
+                            ->where(
+                                'nama_kategori',
+                                'like',
+                                '%' . $search . '%'
+                            );
                     });
 
-                // Cari berdasarkan tingkat prioritas.
+                // Pencarian berdasarkan prioritas.
                 if (in_array($kata, ['tinggi', 'prioritas tinggi'], true)) {
-                    $q->orWhere(function ($p) {
-                        $p->where('skor_prioritas', '>=', 80);
-                    });
+
+                    $q->orWhere('skor_prioritas', '>=', 80);
+
                 } elseif (in_array($kata, ['sedang', 'prioritas sedang'], true)) {
+
                     $q->orWhere(function ($p) {
                         $p->where('skor_prioritas', '>=', 50)
                             ->where('skor_prioritas', '<', 80);
                     });
+
                 } elseif (in_array($kata, ['rendah', 'prioritas rendah'], true)) {
+
                     $q->orWhere('skor_prioritas', '<', 50);
                 }
 
-                // Cari deadline dengan format tanggal.
+                // Pencarian berdasarkan tanggal.
                 foreach (['Y-m-d', 'd-m-Y', 'd/m/Y'] as $format) {
+
                     try {
                         $tanggal = Carbon::createFromFormat(
                             '!' . $format,
@@ -102,28 +129,30 @@ class TugasController extends Controller
                                 'deadline',
                                 $tanggal->toDateString()
                             );
+
                             break;
                         }
+
                     } catch (\Throwable $e) {
-                        // Abaikan jika format bukan tanggal yang valid.
+                        // Abaikan format tanggal yang tidak valid.
                     }
                 }
             });
         }
 
-        
-        // ==================================================
+        // ==========================================
         // FILTER TUGAS
-        // ==================================================
+        // ==========================================
+
         $status = $request->input('status');
         $kataCari = mb_strtolower(trim($search));
 
         if (in_array($status, ['selesai', 'Selesai'], true)) {
-            // Filter khusus tugas selesai.
+
             $query->where('status', 'Selesai');
 
         } elseif ($status === 'aktif') {
-            // Tugas yang belum selesai.
+
             $query->whereIn('status', [
                 'Belum Mulai',
                 'Sedang Dikerjakan',
@@ -133,38 +162,42 @@ class TugasController extends Controller
             $request->input('terlambat') == '1' ||
             $status === 'terlambat'
         ) {
-            // Tugas terlambat yang belum selesai.
+
             $query->where('status', '!=', 'Selesai')
                 ->whereNotNull('deadline')
                 ->whereDate('deadline', '<', today());
 
         } elseif ($kataCari === 'selesai') {
-            // Jika kata yang dicari adalah Selesai,
-            // tampilkan tugas yang berstatus selesai saja.
+
             $query->where('status', 'Selesai');
 
         } else {
-            // Pencarian lainnya hanya menampilkan
-            // tugas yang belum selesai.
+
+            // Default: tampilkan tugas yang belum selesai.
             $query->where('status', '!=', 'Selesai');
         }
 
-        // ==================================================
+        // ==========================================
         // PENGURUTAN TUGAS
-        // ==================================================
+        // ==========================================
+
         $sort = $request->input('sort', 'prioritas');
 
         if ($sort === 'deadline') {
+
             $query->orderBy('deadline', 'asc');
 
         } elseif ($sort === 'terbaru') {
+
             $query->orderBy('dibuat_pada', 'desc');
 
         } elseif ($sort === 'terlama') {
+
             $query->orderBy('dibuat_pada', 'asc');
 
         } else {
-            // Prioritaskan tugas terlambat yang belum selesai.
+
+            // Tugas terlambat ditampilkan terlebih dahulu.
             $query->orderByRaw(
                 "CASE
                     WHEN deadline IS NOT NULL
@@ -176,14 +209,15 @@ class TugasController extends Controller
                 [today()->toDateString()]
             );
 
-            // Berikutnya, skor prioritas tertinggi.
             $query->orderBy('skor_prioritas', 'desc');
         }
 
-        // Ambil hasil daftar tugas.
+        // ==========================================
+        // AMBIL DATA
+        // ==========================================
+
         $tugas = $query->get();
 
-        // Ambil kategori untuk kebutuhan tampilan.
         $kategori = Kategori::orderBy('nama_kategori')->get();
 
         return view('tugas.index', compact(
@@ -196,6 +230,9 @@ class TugasController extends Controller
         ));
     }
 
+    /**
+     * Form tambah tugas pribadi.
+     */
     public function create()
     {
         $kategori = Kategori::orderBy('nama_kategori')->get();
@@ -203,6 +240,9 @@ class TugasController extends Controller
         return view('tugas.tambah', compact('kategori'));
     }
 
+    /**
+     * Menyimpan tugas pribadi.
+     */
     public function store(Request $request, PrioritasService $prioritas)
     {
         $request->validate([
@@ -217,7 +257,6 @@ class TugasController extends Controller
 
         $kategori = Kategori::findOrFail($request->id_kategori);
 
-        // Penanggung jawab hanya untuk tugas kelompok.
         $penanggungJawab = null;
 
         if ($kategori->nama_kategori === 'Kelompok') {
@@ -243,21 +282,28 @@ class TugasController extends Controller
             'status' => 'Belum Mulai',
         ]);
 
-        return redirect('/tugas')
-            ->with('success', 'Tugas berhasil ditambahkan');
+        return redirect()
+            ->route('tugas.index')
+            ->with('success', 'Tugas pribadi berhasil ditambahkan.');
     }
 
+    /**
+     * Form edit tugas pribadi.
+     */
     public function edit($id)
     {
-                $tugas = Tugas::where(
-            'id_pengguna',
-            auth()->user()->id_pengguna
-        )->findOrFail($id);
+        $tugas = $this->tugasPribadi()
+            ->where('id_tugas', $id)
+            ->firstOrFail();
+
         $kategori = Kategori::orderBy('nama_kategori')->get();
 
         return view('tugas.edit', compact('tugas', 'kategori'));
     }
 
+    /**
+     * Memperbarui tugas pribadi.
+     */
     public function update(
         Request $request,
         $id,
@@ -274,13 +320,12 @@ class TugasController extends Controller
             'status' => 'required|in:Belum Mulai,Sedang Dikerjakan,Selesai',
         ]);
 
-       $tugas = Tugas::where(
-            'id_pengguna',
-            auth()->user()->id_pengguna
-        )->findOrFail($id);
+        $tugas = $this->tugasPribadi()
+            ->where('id_tugas', $id)
+            ->firstOrFail();
+
         $kategori = Kategori::findOrFail($request->id_kategori);
 
-        // Penanggung jawab hanya disimpan untuk kategori Kelompok.
         $penanggungJawab = null;
 
         if ($kategori->nama_kategori === 'Kelompok') {
@@ -305,18 +350,24 @@ class TugasController extends Controller
             'status' => $request->status,
         ]);
 
-        return redirect('/tugas')
-            ->with('success', 'Tugas berhasil diperbarui');
+        return redirect()
+            ->route('tugas.index')
+            ->with('success', 'Tugas pribadi berhasil diperbarui.');
     }
 
+    /**
+     * Menghapus tugas pribadi.
+     */
     public function destroy($id)
     {
-        Tugas::where(
-            'id_pengguna',
-            auth()->user()->id_pengguna
-        )->findOrFail($id)->delete();
+        $tugas = $this->tugasPribadi()
+            ->where('id_tugas', $id)
+            ->firstOrFail();
 
-        return redirect('/tugas')
-            ->with('success', 'Tugas berhasil dihapus');
+        $tugas->delete();
+
+        return redirect()
+            ->route('tugas.index')
+            ->with('success', 'Tugas pribadi berhasil dihapus.');
     }
 }

@@ -40,18 +40,62 @@
         </div>
     </section>
 
-    {{-- RINGKASAN --}}
-    <section>
-        <div class="mb-4">
-            <h2 class="text-lg font-bold text-gray-800">
-                Ringkasan Tugas
-            </h2>
-            <p class="text-sm text-gray-500 mt-1">
-                Gambaran progres pekerjaanmu saat ini.
-            </p>
-        </div>
+    
+    
+{{-- FILTER PERIODE DAN JUDUL RINGKASAN --}}
+<section class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    {{-- JUDUL RINGKASAN --}}
+    <div>
+        <h2 class="text-lg font-bold text-gray-800">
+            Ringkasan Tugas
+        </h2>
+
+        <p class="mt-1 text-sm text-gray-500">
+            Gambaran progres pekerjaanmu saat ini.
+        </p>
+    </div>
+
+    {{-- FILTER PERIODE --}}
+    <form action="{{ route('dashboard') }}" method="GET">
+
+        <select
+            name="periode"
+            onchange="this.form.submit()"
+            class="w-full sm:w-56 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100">
+
+            <option value="{{ now()->format('Y-m') }}"
+                {{ $periode === now()->format('Y-m') ? 'selected' : '' }}>
+                Bulan Ini
+            </option>
+
+            <option value="{{ now()->copy()->subMonth()->format('Y-m') }}"
+                {{ $periode === now()->copy()->subMonth()->format('Y-m') ? 'selected' : '' }}>
+                Bulan Sebelumnya
+            </option>
+
+            <option value="tahun-{{ now()->year }}"
+                {{ $periode === 'tahun-' . now()->year ? 'selected' : '' }}>
+                Tahun Ini
+            </option>
+
+            <option value="semua"
+                {{ $periode === 'semua' ? 'selected' : '' }}>
+                Semua Periode
+            </option>
+
+        </select>
+
+    </form>
+
+</section>
+
+
+{{-- RINGKASAN KARTU --}}
+<section>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+
 
             {{-- TOTAL --}}
             <article class="bg-white border border-gray-100 rounded-xl p-5 shadow-sm">
@@ -69,27 +113,28 @@
                 </div>
 
                 <p class="text-xs text-gray-400 mt-3">
-                    Semua tugas tercatat
+                  Tugas pada periode terpilih
                 </p>
             </article>
 
-            {{-- DALAM PROSES --}}
+           
+            {{-- TOTAL PROYEK --}}
             <article class="bg-white border border-gray-100 rounded-xl p-5 shadow-sm">
                 <div class="flex items-center justify-between gap-3">
                     <div>
-                        <p class="text-sm text-gray-500">Dalam Proses</p>
-                        <p class="text-3xl font-bold text-amber-600 mt-2">
-                            {{ $dalamProses }}
+                        <p class="text-sm text-gray-500">Total Proyek</p>
+                        <p class="text-3xl font-bold text-purple-600 mt-2">
+                            {{ $totalProyek }}
                         </p>
                     </div>
 
-                    <div class="w-11 h-11 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center text-xl">
-                        <i class="fas fa-spinner"></i>
+                    <div class="w-11 h-11 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center text-xl">
+                        <i class="fas fa-project-diagram"></i>
                     </div>
                 </div>
 
                 <p class="text-xs text-gray-400 mt-3">
-                    Sedang dikerjakan
+                    Proyek dari tim yang kamu ikuti
                 </p>
             </article>
 
@@ -109,7 +154,7 @@
                 </div>
 
                 <p class="text-xs text-gray-400 mt-3">
-                    {{ $persentaseSelesai }}% dari semua tugas
+                    {{ $persentaseSelesai }}% dari tugas periode ini
                 </p>
             </article>
 
